@@ -40,7 +40,7 @@ All data is stored **only on the phone** (in the browser's `localStorage`). This
 
 On iPhone, always use the app from the home-screen icon. The home-screen app and Safari keep **separate** data. Also, home-screen apps are exempt from Safari's rule that deletes data of sites not visited for 7 days.
 
-## Optional: automatic backup to Google Sheets
+## Optional: automatic backup to Google Sheets (not tested yet)
 
 Set this up once, from a computer.
 
@@ -59,7 +59,3 @@ Set this up once, from a computer.
 From then on, every change is sent to the sheet a few seconds after it's made. If the phone is offline, the backup is sent when the connection returns.
 
 **After changing the script code**, go to **Deploy → Manage deployments → ✏️ → Version: New version**. Otherwise Google keeps running the old version.
-
-## Running locally
-
-Open the folder in VS Code and start it with the **Live Server** extension (Go Live). The app needs a server, because opening `index.html` directly as a file blocks storage and the service worker.
