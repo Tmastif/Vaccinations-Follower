@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f3a5f">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>מועדי חיסונים</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>מועדי חיסונים</h1>
+    <div class="header-actions">
+      <button id="btn-backup" class="ghost" title="גיבוי ושחזור">⋯</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="חיפוש בית ספר / תלמיד / ת״ז">
+    <label class="toggle"><input type="checkbox" id="show-archive">הצג ארכיון</label>
+  </div>
+
+  <main id="list"></main>
+
+  <button id="btn-add-event" class="fab" aria-label="מועד חדש">+</button>
+
+  <!-- דיאלוג מועד -->
+  <dialog id="dlg-event">
+    <form method="dialog" id="form-event">
+      <h2 id="dlg-event-title">מועד חדש</h2>
+      <label>בית ספר<input name="school" required></label>
+      <label>תאריך<input name="date" type="date" required></label>
+      <label>מה מחסנים (לא חובה)<input name="label" placeholder="למשל: כיתות ב׳ – MMR"></label>
+      <fieldset>
+        <legend>תזכורת להזמנה</legend>
+        <label class="toggle"><input type="checkbox" name="remind"> רוצה תזכורת</label>
+        <label>כמה ימים לפני המועד<input name="remindDays" type="number" min="1" max="180" value="30"></label>
+      </fieldset>
+      <fieldset>
+        <legend>סימון באדום</legend>
+        <label class="toggle"><input type="checkbox" name="red"> לצבוע את הכרטיס באדום כשהמועד מתקרב</label>
+        <label>כמה ימים לפני המועד<input name="redDays" type="number" min="1" max="365" value="14"></label>
+      </fieldset>
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate class="ghost">ביטול</button>
+        <button value="save" class="primary">שמירה</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- דיאלוג חריג -->
+  <dialog id="dlg-exc">
+    <form method="dialog" id="form-exc">
+      <h2 id="dlg-exc-title">חריג חדש</h2>
+      <label>שם התלמיד<input name="name" required></label>
+      <label>ת״ז<input name="tz" inputmode="numeric" pattern="\d{5,9}" title="5 עד 9 ספרות"></label>
+      <label>כיתה<input name="grade" placeholder="למשל ג׳2"></label>
+      <fieldset>
+        <legend>חיסונים נדרשים</legend>
+        <div class="vac-head muted"><span>שם החיסון</span><span>כמות</span><span></span></div>
+        <div id="vac-rows"></div>
+        <button type="button" id="btn-add-vac">+ עוד חיסון</button>
+      </fieldset>
+      <label>הערות<textarea name="notes" rows="2" placeholder="לא חובה"></textarea></label>
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate class="ghost">ביטול</button>
+        <button value="save" class="primary">שמירה</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- דיאלוג גיבוי -->
+  <dialog id="dlg-backup">
+    <form method="dialog">
+      <h2>גיבוי ושחזור</h2>
+      <fieldset>
+        <legend>גיבוי אוטומטי ל-Google Sheets</legend>
+        <label>כתובת הסקריפט<input id="gs-url" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec"></label>
+        <label>מפתח סודי<input id="gs-key" dir="ltr" autocomplete="off"></label>
+        <p id="sync-status" class="sync muted"></p>
+        <div class="row">
+          <button type="button" id="btn-gs-save" class="primary">שמירה וגיבוי עכשיו</button>
+          <button type="button" id="btn-gs-restore">שחזור מהגיליון</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>גיבוי ידני לקובץ</legend>
+        <button type="button" id="btn-export">ייצוא גיבוי (קובץ)</button>
+        <label class="file-btn">ייבוא מגיבוי<input type="file" id="file-import" accept="application/json"></label>
+      </fieldset>
+      <div class="dlg-actions"><button value="close" class="ghost">סגירה</button></div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+:root {
+  --bg: #f5f3ef; --card: #fff; --ink: #1f2a2a; --muted: #6b7575;
+  --accent: #1f3a5f; --accent-soft: #e6eef8; --sand-ink: #1f3a5f; --warn: #b5651d; --line: #e4e0d9;
+  font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); padding-bottom: 96px; }
+header {
+  position: sticky; top: 0; z-index: 2; background: var(--accent); color: #fff;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
+}
+h1 { font-size: 1.2rem; margin: 0; }
+header .ghost { color: #fff; font-size: 1.4rem; }
+.toolbar { padding: 12px 16px; display: grid; gap: 8px; }
+input, textarea {
+  width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: #fff; margin-top: 4px;
+}
+button, .file-btn {
+  font: inherit; border: none; border-radius: 10px; padding: 10px 14px;
+  background: var(--accent-soft); color: var(--accent); cursor: pointer;
+  display: inline-block; text-align: center;
+}
+.primary { background: var(--accent); color: #fff; }
+.ghost { background: transparent; }
+.danger { color: #a33; }
+.toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.toggle input { width: auto; margin: 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+
+main { padding: 0 16px; display: grid; gap: 12px; }
+.month { margin: 12px 4px 0; color: var(--muted); font-size: .9rem; font-weight: 600; }
+.card { background: var(--card); border-radius: 14px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.card.past { opacity: .55; }
+.card-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; cursor: pointer; }
+.card-head h3 { margin: 0 0 2px; font-size: 1.05rem; }
+.badge { background: var(--accent-soft); color: var(--sand-ink); border-radius: 999px; padding: 2px 10px; font-size: .85rem; white-space: nowrap; }
+.badge.zero { background: #eee; color: var(--muted); }
+.remind-line { font-size: .85rem; margin-top: 4px; color: var(--muted); }
+.remind-line.due { color: var(--warn); font-weight: 600; }
+.card-body { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; display: none; }
+.card.open .card-body { display: block; }
+.exc { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.exc:last-of-type { border-bottom: none; }
+.exc .v { white-space: pre-wrap; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.row.actions { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.empty { text-align: center; color: var(--muted); padding: 40px 0; }
+
+.fab {
+  position: fixed; bottom: calc(env(safe-area-inset-bottom) + 20px); left: 20px;
+  width: 60px; height: 60px; border-radius: 50%; font-size: 2rem;
+  background: var(--accent); color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.2);
+}
+dialog { border: none; border-radius: 16px; width: min(92vw, 420px); padding: 20px; }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog form { display: grid; gap: 12px; }
+dialog h2 { margin: 0; font-size: 1.15rem; }
+fieldset { border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; }
+.dlg-actions { display: flex; justify-content: flex-start; gap: 8px; flex-direction: row-reverse; }
+.file-btn input { display: none; }
+.vac-head, .vac-row { display: grid; grid-template-columns: 1fr 72px 36px; gap: 6px; align-items: center; }
+.vac-row input { margin: 0; }
+.vac-row button { padding: 6px; }
+.vac-list { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.vac-list li { background: var(--accent-soft); color: var(--sand-ink); border-radius: 8px; padding: 2px 8px; font-size: .9rem; }
+.sync { font-size: .85rem; }
+.sync.err { color: #a33; }
+.summary { margin-top: 8px; }
+.summary .muted { margin-top: 4px; font-size: .85rem; }
+.card.open .summary { display: none; } /* כשהכרטיס פתוח רואים את הפירוט המלא */
+.vac-list li.chip-notes { background: #fdf0dc; color: #9a5a12; }
+.note { margin-top: 6px; font-size: .9rem; color: #9a5a12; white-space: pre-wrap; }
+.card.red { background: #fdecea; border-inline-start: 5px solid #c62828; }
+.card.red h3 { color: #b71c1c; }
+
+.done-btn { background: #eceae4; color: #1f3a5f; }
+.card.done { background: #f1f1f1; }
+.done-tag { font-size: .75rem; font-weight: normal; background: #eceae4; color: #1f3a5f; border-radius: 999px; padding: 2px 8px; vertical-align: middle; }
