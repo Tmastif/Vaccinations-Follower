@@ -2,7 +2,7 @@
 
 A small mobile web app for school nurses to keep track of **special vaccination cases** for each scheduled vaccination date, from the moment they hear about them until it's time to place the vaccine order.
 
-> Built for my friend Hadar, a school nurse in Israel 💙
+> Built for my friend Hadar, a school nurse in Israel 🪿
 
 The interface is in Hebrew (right-to-left).
 
