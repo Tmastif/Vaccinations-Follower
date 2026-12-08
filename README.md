@@ -1,4 +1,4 @@
-# Vaccination Dates (מועדי חיסונים)
+# Vaccination Dates
 
 A small mobile web app for school nurses to keep track of **special vaccination cases** for each scheduled vaccination date, from the moment they hear about them until it's time to place the vaccine order.
 
@@ -32,12 +32,6 @@ All data is stored **only on the phone** (in the browser's `localStorage`). This
 | `sw.js` | Service worker: lets the app work offline. It uses a network-first strategy, so updates show up on the next load. |
 | `manifest.json`, `icon.svg` | Let the app be installed to the home screen |
 | `google-sheets-backup.gs` | Google Apps Script used for the optional Sheets backup |
-
-## Publishing with GitHub Pages
-
-1. Push this folder to a **public** repository. Free GitHub Pages only works on public repositories, and only code is published here, never data.
-2. Go to **Settings → Pages**. Under **Source** choose **Deploy from a branch**, then pick **main** and **/ (root)**, and click **Save**.
-3. After a minute or two the app is live at `https://<username>.github.io/<repo>/`. HTTPS is required for offline support and for installing to the home screen.
 
 ## Installing on a phone
 
