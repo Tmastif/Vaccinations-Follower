@@ -445,8 +445,8 @@ const Sync = (() => {
     const banner = document.getElementById('readonly-banner');
     banner.hidden = !ro;
     document.getElementById('readonly-text').innerHTML =
-      `צפייה בלבד – העריכה פתוחה ב"${esc(state.holderName || 'מכשיר אחר')}"` +
-      `<small>${infoHtml(state.holderInfo)}${state.holderInfo ? ' · ' : ''}חיבור אחרון: ${ago(state.holderSeen)}</small>`;
+      'צפייה בלבד' +
+      `<small>עריכה אחרונה ${infoHtml(state.holderInfo)}${state.holderInfo ? ' · ' : ''}${ago(state.holderSeen)}</small>`;
     renderDevice();
 
     // חלק החשבון בתפריט
