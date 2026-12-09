@@ -33,6 +33,8 @@ function save() {
 }
 // במצב "צפייה בלבד" (העריכה פתוחה במכשיר אחר) לא מאפשרים שינויים.
 const canEdit = () => typeof Sync === 'undefined' || Sync.canEdit();
+// לפני תחילת עריכה: בדיקה מול Drive שהעט באמת אצל המכשיר הזה עכשיו (ראו sync.js).
+const ensureCanEdit = async () => typeof Sync === 'undefined' || Sync.ensureCanEdit();
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = (s = '') => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -61,7 +63,7 @@ function render() {
       .join(' ').toLowerCase().includes(q));
 
   if (!list.length) {
-    $('#list').innerHTML = `<p class="empty">${events.length ? ($('#show-archive').checked ? 'הארכיון ריק' : 'אין מועדים פתוחים') : 'עדיין אין מועדים.<br>לחצי על + כדי להוסיף.'}</p>`;
+    $('#list').innerHTML = `<p class="empty">${events.length ? ($('#show-archive').checked ? 'הארכיון ריק' : 'אין מועדים פתוחים') : 'עדיין אין מועדים.<br>לחצו על + כדי להוסיף.'}</p>`;
     return;
   }
 
@@ -149,11 +151,11 @@ function cardHtml(ev, d, t) {
 }
 
 // --- פעולות על הכרטיסים ---
-$('#list').addEventListener('click', (e) => {
+$('#list').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const ev = events.find((x) => x.id === b.dataset.ev);
-  if (!['toggle', 'ics'].includes(b.dataset.act) && !canEdit()) return;
+  if (!['toggle', 'ics'].includes(b.dataset.act) && !(await ensureCanEdit())) return;
   switch (b.dataset.act) {
     case 'toggle': openIds.has(ev.id) ? openIds.delete(ev.id) : openIds.add(ev.id); render(); break;
     case 'add-exc': openExc(ev.id, null); break;
@@ -177,7 +179,7 @@ $('#list').addEventListener('click', (e) => {
 });
 
 // --- דיאלוג מועד ---
-$('#btn-add-event').onclick = () => canEdit() && openEvent(null);
+$('#btn-add-event').onclick = async () => { if (await ensureCanEdit()) openEvent(null); };
 function openEvent(id) {
   editingEventId = id;
   const f = $('#form-event');
@@ -260,25 +262,8 @@ function downloadIcs(ev) {
   a.click();
 }
 
-// --- גיבוי ---
+// --- תפריט חשבון וסנכרון ---
 $('#btn-backup').onclick = () => { if (typeof Sync !== 'undefined') Sync.updateUi(); $('#dlg-backup').showModal(); };
-$('#btn-export').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' }));
-  a.download = `גיבוי-חיסונים-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-};
-$('#file-import').onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  if (!canEdit()) { alert('העריכה פתוחה במכשיר אחר. קודם צריך להעביר את העריכה לכאן.'); e.target.value = ''; return; }
-  try {
-    const data = JSON.parse(await file.text());
-    if (!Array.isArray(data)) throw new Error();
-    if (confirm(`לשחזר ${data.length} מועדים? המידע הנוכחי יוחלף.`)) { events = normalize(data); save(); $('#dlg-backup').close(); }
-  } catch { alert('הקובץ לא תקין'); }
-  e.target.value = '';
-};
 
 $('#search').oninput = render;
 $('#show-archive').onchange = render;

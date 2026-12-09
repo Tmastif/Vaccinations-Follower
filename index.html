@@ -15,7 +15,7 @@
     <h1>מועדי חיסונים</h1>
     <div class="header-actions">
       <button id="sync-chip" class="sync-chip" data-sync="chip" hidden></button>
-      <button id="btn-backup" class="ghost" title="חשבון וגיבוי">⋯</button>
+      <button id="btn-backup" class="ghost" title="חשבון וסנכרון">⋯</button>
     </div>
   </header>
 
@@ -81,16 +81,11 @@
   <!-- דיאלוג גיבוי -->
   <dialog id="dlg-backup">
     <form method="dialog">
-      <h2>חשבון וגיבוי</h2>
+      <h2>חשבון וסנכרון</h2>
       <fieldset>
         <legend>סנכרון עם Google Drive</legend>
         <div id="account"></div>
         <div id="versions"></div>
-      </fieldset>
-      <fieldset>
-        <legend>גיבוי ידני לקובץ</legend>
-        <button type="button" id="btn-export">ייצוא גיבוי (קובץ)</button>
-        <label class="file-btn">ייבוא מגיבוי<input type="file" id="file-import" accept="application/json"></label>
       </fieldset>
       <div class="dlg-actions"><button value="close" class="ghost">סגירה</button></div>
     </form>

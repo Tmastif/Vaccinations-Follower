@@ -5,7 +5,8 @@
 //   נפתחת מיד ועובדת גם בלי אינטרנט.
 // • "עט עריכה": רק מכשיר אחד יכול לערוך בכל רגע. מי שמחזיק בעט רשום במאפיינים של הקובץ
 //   (appProperties.holder). מכשיר אחר רואה את המידע במצב צפייה, ויכול להעביר אליו את העט.
-//   כך אין עריכות במקביל, ואין צורך למזג שינויים משני מכשירים.
+// • לפני כל עריכה (פתיחת טופס, "טופל", מחיקה) המכשיר בודק מול Drive שהעט באמת אצלו ברגע זה.
+//   אם לא, או שאין אינטרנט – העריכה נחסמת. כך שני מכשירים אף פעם לא עורכים במקביל.
 // • rev: מונה שעולה בכל שמירה, כדי לדעת אם המידע ב-Drive חדש יותר ממה שיש במכשיר.
 // • גרסאות קודמות: לפני השמירה הראשונה בכל יום נשמר עותק (snapshot-YYYY-MM-DD.json).
 //   נשמרים 7 ימים אחרונים + עותק אחד לשבוע עד 5 שבועות אחורה.
@@ -117,7 +118,7 @@ const Sync = (() => {
       async update(id, content, props) { check(); const d = db(); d[id].content = content; if (props) d[id].props = { ...d[id].props, ...props }; put(d); return { id, appProperties: d[id].props }; },
       async setProps(id, props) { check(); const d = db(); d[id].props = { ...d[id].props, ...props }; put(d); },
       async remove(id) { check(); const d = db(); delete d[id]; put(d); },
-      async user() { return { displayName: 'בודקת', emailAddress: 'test@example.com' }; },
+      async user() { return { displayName: 'משתמש בדיקה', emailAddress: 'test@example.com' }; },
     };
   })();
 
@@ -125,7 +126,7 @@ const Sync = (() => {
 
   // --- הרשאה מ-Google (Google Identity Services) ---
   // גוגל נותנת "כרטיס גישה" ל-Drive לשעה. חידוש דורש חלון של גוגל, שדפדפנים מתירים רק אחרי לחיצה,
-  // לכן כשהכרטיס פג מוצג כפתור "לחצי לסנכרון" (בדרך כלל לחיצה אחת, בלי סיסמה).
+  // לכן כשהכרטיס פג מוצג כפתור "לחצו לסנכרון" (בדרך כלל לחיצה אחת, בלי סיסמה).
   function loadGis() {
     if (FAKE || !enabled || window.google?.accounts) return Promise.resolve();
     return new Promise((res, rej) => {
@@ -291,12 +292,12 @@ const Sync = (() => {
       const u = await drive.user();
       Object.assign(state, { connected: true, name: u.displayName, email: u.emailAddress });
       persist();
-    } catch { return alert('ההתחברות נכשלה, נסי שוב'); }
+    } catch { return alert('ההתחברות נכשלה, נסו שוב'); }
     await cycle();
   }
 
   function disconnect() {
-    if (!confirm('להתנתק מגוגל? המידע יישאר במכשיר הזה, אבל לא יסונכרן עד שתתחברי שוב.')) return;
+    if (!confirm('להתנתק מגוגל? המידע יישאר במכשיר הזה, אבל לא יסונכרן עד להתחברות מחדש.')) return;
     if (!FAKE && token && window.google?.accounts) google.accounts.oauth2.revoke(token.access_token, () => {});
     token = null; localStorage.removeItem(TOKEN_KEY);
     Object.assign(state, { connected: false, havePen: false, rev: 0, dirty: false });
@@ -317,6 +318,31 @@ const Sync = (() => {
       setStatus('synced');
     } catch (e) { setStatus(e instanceof AuthError ? 'auth' : 'error'); }
     updateUi();
+  }
+
+  // נקרא מ-app.js לפני כל עריכה. מחזיר true רק אם מותר לערוך עכשיו.
+  async function ensureCanEdit() {
+    if (!enabled || !state.connected) return true;          // לא מחוברים לגוגל: עבודה מקומית בלבד
+    if (!state.havePen) return false;                        // הכפתורים מוסתרים ממילא במצב צפייה
+    if (!navigator.onLine) { alert('אין חיבור לאינטרנט. כדי ששני מכשירים לא יערכו במקביל, אפשר לערוך רק כשיש חיבור.'); return false; }
+    if (!(await getToken(true))) { setStatus('auth'); alert('צריך לחדש את החיבור לגוגל. לחצו על סמל הענן למעלה.'); return false; }
+    try {
+      setStatus('syncing');
+      const m = await meta();
+      if (!m || m.holder === state.deviceId) { setStatus('synced'); return true; }
+      // העט עבר למכשיר אחר מאז הבדיקה האחרונה
+      state.havePen = false; state.holderName = m.holderName;
+      if (m.rev !== state.rev && !state.dirty) await download(m.rev);
+      persist(); setStatus('synced');
+      alert(`העריכה פתוחה עכשיו ב${m.holderName || 'מכשיר אחר'}. כדי לערוך כאן, העבירו את העריכה למכשיר הזה.`);
+      return false;
+    } catch (e) {
+      setStatus(e instanceof AuthError ? 'auth' : e.message === 'offline' ? (state.dirty ? 'pending' : 'synced') : 'error');
+      alert(e.message === 'offline'
+        ? 'אין חיבור לאינטרנט. כדי ששני מכשירים לא יערכו במקביל, אפשר לערוך רק כשיש חיבור.'
+        : 'לא הצלחנו לבדוק מול גוגל. נסו שוב בעוד רגע.');
+      return false;
+    }
   }
 
   // נקרא מ-app.js אחרי כל שינוי מקומי
@@ -351,7 +377,7 @@ const Sync = (() => {
     if (!chip) return;
     const labels = {
       local: '⚠︎ לא מגובה', synced: '☁︎ ✓', syncing: '☁︎ ⋯',
-      pending: '☁︎ ממתין לאינטרנט', auth: '☁︎ לחצי לסנכרון', error: '☁︎ שגיאה',
+      pending: '☁︎ ממתין לאינטרנט', auth: '☁︎ לחצו לסנכרון', error: '☁︎ שגיאה',
     };
     chip.hidden = !enabled;
     chip.textContent = labels[status];
@@ -376,11 +402,11 @@ const Sync = (() => {
     if (!enabled) {
       acc.innerHTML = '<p class="muted">הסנכרון עם גוגל לא מוגדר באפליקציה הזו. המידע שמור רק במכשיר.</p>';
     } else if (!state.connected) {
-      acc.innerHTML = `<p class="muted">התחברי עם חשבון Google כדי שהמידע יישמר ב-Drive שלך: כך הוא לא ילך לאיבוד אם הטלפון יאבד, ותוכלי לראות אותו גם במחשב.</p>
+      acc.innerHTML = `<p class="muted">התחברו עם חשבון Google כדי שהמידע יישמר ב-Google Drive: כך הוא לא ילך לאיבוד אם הטלפון יאבד, ואפשר יהיה לראות אותו גם במחשב.</p>
         <button type="button" class="primary" data-sync="connect">התחברות עם Google</button>`;
     } else {
       const last = state.lastSync ? new Date(state.lastSync).toLocaleString('he-IL') : '—';
-      acc.innerHTML = `<p>מחוברת כ-<strong>${esc(state.name || '')}</strong><br><span class="muted" dir="ltr">${esc(state.email || '')}</span></p>
+      acc.innerHTML = `<p>חשבון מחובר: <strong>${esc(state.name || '')}</strong><br><span class="muted" dir="ltr">${esc(state.email || '')}</span></p>
         <p class="muted">${chip.title}<br>סנכרון אחרון: ${last}<br>
           ${state.havePen ? '✎ העריכה פתוחה במכשיר הזה' : '👁 צפייה בלבד במכשיר הזה'}</p>
         <div class="row">
@@ -400,13 +426,13 @@ const Sync = (() => {
       if (!files.length) { box.innerHTML = '<p class="muted">עדיין אין גרסאות קודמות. הן נשמרות פעם ביום, לפני השינוי הראשון של היום.</p>'; return; }
       const label = (n) => {
         const d = parseDate(n.slice(9, 19));
-        const kind = n.includes('-discarded') ? ' (שינויים שוויתרת עליהם)' : n.includes('-replaced') ? ' (לפני החלפה)' : n.includes('-this-device') ? ' (מידע ממכשיר שהתחבר)' : '';
+        const kind = n.includes('-discarded') ? ' (שינויים שבוטלו)' : n.includes('-replaced') ? ' (לפני החלפה)' : n.includes('-this-device') ? ' (מידע ממכשיר שהתחבר)' : '';
         return fmt(d) + kind;
       };
       box.innerHTML = `<p class="muted">שחזור מחליף את המידע הנוכחי. המצב של היום נשמר קודם כגרסה, כך שאפשר לחזור.</p>` +
         files.map((f) => `<div class="version"><span>${label(f.name)}</span>
           <button type="button" data-sync="restore" data-id="${f.id}" ${canEdit() ? '' : 'disabled'}>שחזור</button></div>`).join('');
-    } catch (e) { box.innerHTML = '<p class="sync err">לא הצלחתי לטעון. בדקי חיבור לאינטרנט ונסי שוב.</p>'; }
+    } catch (e) { box.innerHTML = '<p class="sync err">הטעינה נכשלה. בדקו את החיבור לאינטרנט ונסו שוב.</p>'; }
   }
 
   document.addEventListener('click', async (e) => {
@@ -421,7 +447,7 @@ const Sync = (() => {
       case 'restore':
         if (confirm('לשחזר את הגרסה הזו? המידע הנוכחי יוחלף.')) {
           try { await restoreVersion(b.dataset.id); document.getElementById('dlg-backup').close(); }
-          catch { alert('השחזור נכשל, נסי שוב'); }
+          catch { alert('השחזור נכשל, נסו שוב'); }
         }
         break;
       case 'chip':
@@ -440,5 +466,5 @@ const Sync = (() => {
   setStatus(enabled && state.connected ? (hasToken() ? 'syncing' : 'auth') : 'local');
   if (enabled && state.connected) { loadGis().catch(() => {}); cycle(); }
 
-  return { changed, canEdit, updateUi, get state() { return state; } };
+  return { changed, canEdit, ensureCanEdit, updateUi, get state() { return state; } };
 })();

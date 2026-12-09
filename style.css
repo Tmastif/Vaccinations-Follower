@@ -18,7 +18,7 @@ input, textarea {
   width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
   border-radius: 10px; background: #fff; margin-top: 4px;
 }
-button, .file-btn {
+button {
   font: inherit; border: none; border-radius: 10px; padding: 10px 14px;
   background: var(--accent-soft); color: var(--accent); cursor: pointer;
   display: inline-block; text-align: center;
@@ -60,7 +60,6 @@ dialog form { display: grid; gap: 12px; }
 dialog h2 { margin: 0; font-size: 1.15rem; }
 fieldset { border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; }
 .dlg-actions { display: flex; justify-content: flex-start; gap: 8px; flex-direction: row-reverse; }
-.file-btn input { display: none; }
 .vac-head, .vac-row { display: grid; grid-template-columns: 1fr 72px 36px; gap: 6px; align-items: center; }
 .vac-row input { margin: 0; }
 .vac-row button { padding: 6px; }
@@ -93,8 +92,7 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; display: grid; ga
 /* במצב צפייה בלבד מסתירים את כל כפתורי העריכה */
 body.readonly .fab,
 body.readonly [data-act="add-exc"], body.readonly [data-act="edit-exc"], body.readonly [data-act="del-exc"],
-body.readonly [data-act="edit-ev"], body.readonly [data-act="del-ev"], body.readonly [data-act="done"],
-body.readonly .file-btn { display: none; }
+body.readonly [data-act="edit-ev"], body.readonly [data-act="del-ev"], body.readonly [data-act="done"] { display: none; }
 #account p { margin: 0 0 8px; }
 .version { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .version button { padding: 6px 10px; }
