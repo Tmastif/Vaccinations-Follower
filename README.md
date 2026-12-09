@@ -50,8 +50,8 @@ On iPhone, always use the app from the home-screen icon. The home-screen app and
 - **Editing pen:** only one device can edit at a time. Other devices show the data in read-only mode, with a button to move editing to them. This avoids two devices overwriting each other's changes.
 - The device holding the pen can **edit offline**. Its changes are sent when the connection returns. When online, it checks with Drive before every edit that it still holds the pen.
 - **Device details:** the pen holder writes its name, device details and "last connected" time to Drive, updated every 2 minutes while the app is open. Each device can be given a name in the ⋯ menu (for example "work phone"). The rest is detected from the browser: model (Chrome on Android only), operating system and version, browser, and installed app or browser tab. Location is intentionally not collected: it would need a permission prompt and sending coordinates to an outside service.
-- **Taking the pen** shows who holds it and when it last connected. If that was more than a few minutes ago, the app warns that it may have unsent offline changes.
-- If the pen was taken anyway and the old holder comes back with unsent changes, it asks which version to keep. The other one is saved as a previous version, so nothing is lost.
+- **Taking the pen** is one tap, with no confirmation. The read-only banner already shows which device edited last and when.
+- In the rare case that the old holder comes back with unsent offline changes, it asks which version to keep. The other one is saved as a previous version, so nothing is lost.
 - **Previous versions:** before the first change of each day, the current data is saved as a version. The app keeps the last 7 days plus one per week for 5 weeks, and they can be restored from the ⋯ menu.
 - Google's access lasts one hour. When it expires, the cloud icon in the header says "לחצו לסנכרון" (tap to sync). One tap renews it, usually without a password.
 
