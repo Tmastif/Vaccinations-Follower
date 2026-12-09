@@ -96,3 +96,5 @@ body.readonly [data-act="edit-ev"], body.readonly [data-act="del-ev"], body.read
 #account p { margin: 0 0 8px; }
 .version { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
 .version button { padding: 6px 10px; }
+.readonly-banner small { display: block; font-size: .8rem; opacity: .85; margin-top: 2px; }
+#device-info { margin: 4px 0 0; font-size: .85rem; }

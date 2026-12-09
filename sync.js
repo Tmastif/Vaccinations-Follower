@@ -5,8 +5,11 @@
 //   נפתחת מיד ועובדת גם בלי אינטרנט.
 // • "עט עריכה": רק מכשיר אחד יכול לערוך בכל רגע. מי שמחזיק בעט רשום במאפיינים של הקובץ
 //   (appProperties.holder). מכשיר אחר רואה את המידע במצב צפייה, ויכול להעביר אליו את העט.
-// • לפני כל עריכה (פתיחת טופס, "טופל", מחיקה) המכשיר בודק מול Drive שהעט באמת אצלו ברגע זה.
-//   אם לא, או שאין אינטרנט – העריכה נחסמת. כך שני מכשירים אף פעם לא עורכים במקביל.
+// • המכשיר שמחזיק בעט יכול לערוך גם בלי אינטרנט; השינויים נשלחים כשהחיבור חוזר.
+//   כשיש אינטרנט, לפני כל עריכה הוא בודק מול Drive שהעט עדיין אצלו.
+// • מי שמחזיק בעט כותב ל-Drive פרטי מכשיר ומתי היה מחובר לאחרונה (lastSeen, מתעדכן כל 2 דקות
+//   כשהאפליקציה פתוחה). מכשיר אחר שרוצה לקחת את העט רואה את הפרטים ומקבל אזהרה,
+//   כי ייתכן שבמכשיר המחזיק יש שינויים שנעשו בלי אינטרנט ועוד לא נשלחו.
 // • rev: מונה שעולה בכל שמירה, כדי לדעת אם המידע ב-Drive חדש יותר ממה שיש במכשיר.
 // • גרסאות קודמות: לפני השמירה הראשונה בכל יום נשמר עותק (snapshot-YYYY-MM-DD.json).
 //   נשמרים 7 ימים אחרונים + עותק אחד לשבוע עד 5 שבועות אחורה.
@@ -33,7 +36,9 @@ const Sync = (() => {
   let status = 'local';   // local | synced | syncing | pending | auth | error
   let busy = false, again = false, timer = null;
 
-  function deviceName() {
+  // --- זיהוי המכשיר: שם שהמשתמשים בוחרים, ופרטים שהדפדפן חושף ---
+  const deviceName = () => state.label || autoName();
+  function autoName() {
     if (FAKE) return 'מכשיר ' + DEV;
     const ua = navigator.userAgent;
     if (/iPhone/.test(ua)) return 'אייפון';
@@ -42,6 +47,42 @@ const Sync = (() => {
     if (/Mac/.test(ua)) return 'מחשב Mac';
     if (/Windows/.test(ua)) return 'מחשב Windows';
     return 'מכשיר אחר';
+  }
+  // דגם (רק בכרום/אנדרואיד חושפים אותו), מערכת הפעלה וגרסה, דפדפן, ואפליקציה מותקנת או לשונית בדפדפן.
+  function describeDevice(model = '') {
+    const ua = navigator.userAgent;
+    let os = '', m;
+    if (/iPhone|iPad/.test(ua) && (m = ua.match(/OS (\d+)/))) os = (/iPad/.test(ua) ? 'iPadOS ' : 'iOS ') + m[1];
+    else if ((m = ua.match(/Android (\d+)/))) os = 'Android ' + m[1];
+    else if (/Windows/.test(ua)) os = 'Windows';
+    else if (/Mac OS X/.test(ua)) os = 'macOS';
+    else if (/Linux/.test(ua)) os = 'Linux';
+    const browser = /EdgA?\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+      : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox/.test(ua) ? 'Firefox' : /Safari/.test(ua) ? 'Safari' : '';
+    const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    return [model, os, browser, installed ? 'אפליקציה מותקנת' : 'בדפדפן'].filter(Boolean).join(' · ');
+  }
+  let deviceInfo = describeDevice();
+  navigator.userAgentData?.getHighEntropyValues?.(['model'])
+    .then((h) => { if (h.model) deviceInfo = describeDevice(h.model); }).catch(() => {});
+
+  // מה שנכתב ל-Drive כשהמכשיר מחזיק בעט
+  const penProps = () => ({ holder: state.deviceId, holderName: deviceName(), holderInfo: deviceInfo, lastSeen: new Date().toISOString() });
+  function noteHolder(m) { Object.assign(state, { holderName: m.holderName, holderInfo: m.holderInfo, holderSeen: m.lastSeen }); }
+
+  // פרטי מכשיר להצגה: כל חלק מבודד (<bdi>), כדי שמילים באנגלית לא יתהפכו בתוך שורה בעברית
+  const infoHtml = (info) => (info || '').split(' · ').filter(Boolean).map((x) => `<bdi>${esc(x)}</bdi>`).join(' · ');
+
+  // "לפני 3 שעות"
+  function ago(iso) {
+    if (!iso) return 'לא ידוע';
+    const min = Math.round((Date.now() - new Date(iso)) / 60000);
+    if (min < 2) return 'ממש עכשיו';
+    if (min < 60) return `לפני ${min} דקות`;
+    const h = Math.round(min / 60);
+    if (h < 24) return h === 1 ? 'לפני שעה' : `לפני ${h} שעות`;
+    const d = Math.round(h / 24);
+    return d === 1 ? 'לפני יום' : `לפני ${d} ימים`;
   }
 
   // =====================================================================
@@ -166,7 +207,7 @@ const Sync = (() => {
     if (!f) return null;
     fileId = f.id;
     const p = f.appProperties || {};
-    return { holder: p.holder || '', holderName: p.holderName || '', rev: Number(p.rev) || 0 };
+    return { holder: p.holder || '', holderName: p.holderName || '', holderInfo: p.holderInfo || '', lastSeen: p.lastSeen || '', rev: Number(p.rev) || 0 };
   }
 
   function applyRemote(data, rev) {
@@ -181,8 +222,8 @@ const Sync = (() => {
   async function upload(m) {
     await snapshotIfNeeded();
     const rev = m.rev + 1;
-    await drive.update(fileId, remotePayload(), { rev: String(rev), holder: state.deviceId, holderName: deviceName() });
-    state.rev = rev; state.dirty = false;
+    await drive.update(fileId, remotePayload(), { rev: String(rev), ...penProps() });
+    state.rev = rev; state.dirty = false; state.lastBeat = Date.now();
   }
 
   // עותק יומי: לפני השמירה הראשונה של היום, שומרים את מה שיש עכשיו ב-Drive.
@@ -223,13 +264,18 @@ const Sync = (() => {
 
       if (!m) {
         // פעם ראשונה בכלל: מעלים את מה שיש במכשיר הזה, והוא מקבל את העט.
-        const f = await drive.create(DATA_FILE, remotePayload(), { rev: '1', holder: state.deviceId, holderName: deviceName() });
+        const f = await drive.create(DATA_FILE, remotePayload(), { rev: '1', ...penProps() });
         fileId = f.id;
         Object.assign(state, { rev: 1, dirty: false, havePen: true });
       } else if (m.holder === state.deviceId) {
         state.havePen = true;
         if (state.dirty) await upload(m);
         else if (m.rev !== state.rev) await download(m.rev);
+        // "דופק": מעדכנים ב-Drive שהמכשיר הזה מחובר, כדי שמכשיר אחר ידע כמה זמן עבר מאז.
+        if (Date.now() - (state.lastBeat || 0) > 120_000) {
+          await drive.setProps(fileId, penProps());
+          state.lastBeat = Date.now();
+        }
       } else if (state.havePen && state.dirty) {
         // העט עבר למכשיר אחר בזמן שהיו כאן שינויים שלא נשלחו (למשל, המכשיר היה בלי אינטרנט).
         await resolveConflict(m);
@@ -238,7 +284,7 @@ const Sync = (() => {
         await firstConnectWithLocalData(m);
       } else {
         state.havePen = false;
-        state.holderName = m.holderName;
+        noteHolder(m);
         if (m.rev !== state.rev) await download(m.rev);
       }
       state.lastSync = Date.now();
@@ -254,7 +300,7 @@ const Sync = (() => {
 
   async function resolveConflict(m) {
     const keepMine = confirm(
-      `העריכה הועברה ל${m.holderName || 'מכשיר אחר'} בזמן שבמכשיר הזה היו שינויים שעוד לא נשמרו בגוגל.\n\n` +
+      `העריכה הועברה ל"${m.holderName || 'מכשיר אחר'}" (${m.holderInfo}) בזמן שבמכשיר הזה היו שינויים שעוד לא נשמרו בגוגל.\n\n` +
       'אישור – לשמור את השינויים מהמכשיר הזה (המידע מהמכשיר השני יוחלף).\n' +
       'ביטול – לוותר עליהם ולהציג את המידע העדכני מגוגל.\n\n' +
       'בכל מקרה, השינויים שלא נבחרו יישמרו כגרסה קודמת, שאפשר לשחזר.');
@@ -264,7 +310,7 @@ const Sync = (() => {
       state.havePen = true;
     } else {
       await drive.create(`snapshot-${new Date().toISOString().slice(0, 10)}-discarded.json`, remotePayload());
-      state.havePen = false; state.holderName = m.holderName;
+      state.havePen = false; noteHolder(m);
       await download(m.rev);
     }
   }
@@ -276,7 +322,7 @@ const Sync = (() => {
       'ביטול – להשתמש במידע מהמכשיר הזה ולהחליף את מה שבגוגל.');
     if (useGoogle) {
       await drive.create(`snapshot-${new Date().toISOString().slice(0, 10)}-this-device.json`, remotePayload());
-      state.havePen = false; state.holderName = m.holderName;
+      state.havePen = false; noteHolder(m);
       await download(m.rev);
     } else {
       await upload(m);
@@ -311,8 +357,17 @@ const Sync = (() => {
       setStatus('syncing');
       const m = await meta();
       if (m && m.holder !== state.deviceId) {
+        noteHolder(m);
+        const stale = !m.lastSeen || Date.now() - new Date(m.lastSeen) > 3 * 60_000;
+        const ok = confirm(
+          `העריכה פתוחה כרגע ב"${m.holderName || 'מכשיר אחר'}"\n${m.holderInfo || ''}\nחיבור אחרון לגוגל: ${ago(m.lastSeen)}\n\n` +
+          (stale ? 'ייתכן שבמכשיר הזה נעשו שינויים בלי אינטרנט מאז החיבור האחרון שלו, ועוד לא נשלחו. ' +
+                   'אם מעבירים את העריכה עכשיו, כשהוא יתחבר שוב תופיע בו שאלה איזו גרסה לשמור (והשנייה תישמר כגרסה קודמת).\n\n' : '') +
+          'להעביר את העריכה למכשיר הזה?');
+        if (!ok) { setStatus('synced'); updateUi(); return; }
         if (m.rev !== state.rev) await download(m.rev);
-        await drive.setProps(fileId, { holder: state.deviceId, holderName: deviceName() });
+        await drive.setProps(fileId, penProps());
+        state.lastBeat = Date.now();
       }
       state.havePen = true; persist();
       setStatus('synced');
@@ -320,28 +375,26 @@ const Sync = (() => {
     updateUi();
   }
 
-  // נקרא מ-app.js לפני כל עריכה. מחזיר true רק אם מותר לערוך עכשיו.
+  // נקרא מ-app.js לפני כל עריכה. מחזיר true אם מותר לערוך עכשיו.
+  // המחזיק בעט יכול לערוך גם בלי אינטרנט. כשיש אינטרנט – בודקים קודם שהעט עדיין אצלו.
   async function ensureCanEdit() {
     if (!enabled || !state.connected) return true;          // לא מחוברים לגוגל: עבודה מקומית בלבד
     if (!state.havePen) return false;                        // הכפתורים מוסתרים ממילא במצב צפייה
-    if (!navigator.onLine) { alert('אין חיבור לאינטרנט. כדי ששני מכשירים לא יערכו במקביל, אפשר לערוך רק כשיש חיבור.'); return false; }
-    if (!(await getToken(true))) { setStatus('auth'); alert('צריך לחדש את החיבור לגוגל. לחצו על סמל הענן למעלה.'); return false; }
+    if (!navigator.onLine || !hasToken()) return true;       // בלי אינטרנט / בלי גישה פעילה: עורכים ושולחים אחר כך
     try {
       setStatus('syncing');
       const m = await meta();
-      if (!m || m.holder === state.deviceId) { setStatus('synced'); return true; }
+      if (!m || m.holder === state.deviceId) { setStatus(state.dirty ? 'pending' : 'synced'); return true; }
       // העט עבר למכשיר אחר מאז הבדיקה האחרונה
-      state.havePen = false; state.holderName = m.holderName;
+      state.havePen = false; noteHolder(m);
       if (m.rev !== state.rev && !state.dirty) await download(m.rev);
       persist(); setStatus('synced');
-      alert(`העריכה פתוחה עכשיו ב${m.holderName || 'מכשיר אחר'}. כדי לערוך כאן, העבירו את העריכה למכשיר הזה.`);
+      alert(`העריכה פתוחה עכשיו ב"${m.holderName || 'מכשיר אחר'}" (${m.holderInfo || ''}). כדי לערוך כאן, העבירו את העריכה למכשיר הזה.`);
       return false;
     } catch (e) {
-      setStatus(e instanceof AuthError ? 'auth' : e.message === 'offline' ? (state.dirty ? 'pending' : 'synced') : 'error');
-      alert(e.message === 'offline'
-        ? 'אין חיבור לאינטרנט. כדי ששני מכשירים לא יערכו במקביל, אפשר לערוך רק כשיש חיבור.'
-        : 'לא הצלחנו לבדוק מול גוגל. נסו שוב בעוד רגע.');
-      return false;
+      // לא הצלחנו לבדוק (למשל החיבור נפל באמצע) – המחזיק בעט ממשיך לעבוד, והסנכרון יתבצע אחר כך.
+      setStatus(e instanceof AuthError ? 'auth' : state.dirty ? 'pending' : 'synced');
+      return true;
     }
   }
 
@@ -391,8 +444,10 @@ const Sync = (() => {
     document.body.classList.toggle('readonly', ro);
     const banner = document.getElementById('readonly-banner');
     banner.hidden = !ro;
-    document.getElementById('readonly-text').textContent =
-      `צפייה בלבד – העריכה פתוחה ב${state.holderName ? state.holderName : 'מכשיר אחר'}`;
+    document.getElementById('readonly-text').innerHTML =
+      `צפייה בלבד – העריכה פתוחה ב"${esc(state.holderName || 'מכשיר אחר')}"` +
+      `<small>${infoHtml(state.holderInfo)}${state.holderInfo ? ' · ' : ''}חיבור אחרון: ${ago(state.holderSeen)}</small>`;
+    renderDevice();
 
     // חלק החשבון בתפריט
     const acc = document.getElementById('account');
@@ -417,6 +472,24 @@ const Sync = (() => {
         </div>`;
     }
   }
+
+  // "המכשיר הזה": שם שאפשר לשנות + הפרטים שזוהו. מוצג מחוץ ל-#account כדי שרענון לא ימחק הקלדה.
+  function renderDevice() {
+    const box = document.getElementById('device-box');
+    if (!box) return;
+    box.hidden = !enabled;
+    const input = document.getElementById('device-label');
+    if (document.activeElement !== input) input.value = deviceName();
+    document.getElementById('device-info').innerHTML = 'זוהה: ' + infoHtml(deviceInfo);
+  }
+  document.getElementById('device-label')?.addEventListener('change', async (e) => {
+    state.label = e.target.value.trim().slice(0, 30);
+    persist(); updateUi();
+    // אם המכשיר מחזיק בעט, מעדכנים את השם גם ב-Drive כדי שמכשירים אחרים יראו אותו
+    if (state.havePen && state.connected && navigator.onLine && hasToken() && fileId) {
+      try { await drive.setProps(fileId, penProps()); } catch {}
+    }
+  });
 
   async function showVersions() {
     const box = document.getElementById('versions');
