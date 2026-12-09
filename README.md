@@ -17,10 +17,13 @@ The interface is in Hebrew (right-to-left).
 - **Handled / archive.** Mark a date as handled to move it to the archive. The archive holds handled dates and past dates, and you see it with the "הצג ארכיון" checkbox.
 - **Search** by school, student name, or ID number.
 - **Works offline** and can be installed to the home screen.
+- **Sync with Google Drive (optional).** Sign in with Google to keep the data in your own Google Drive, so it survives a lost phone and can be opened on a computer too. Only one device edits at a time (see below).
 
 ## Privacy
 
-All data is stored **only on the phone** (in the browser's `localStorage`). This repository contains only the app's code, never student data. The optional backup goes to a Google Sheet in the user's own Google account.
+Data is stored on the device (in the browser's `localStorage`). If the user signs in with Google, it's also stored in **their own Google Drive**, in a hidden folder that only this app can access (the `drive.appdata` permission). The app can't see any other Drive files.
+
+Nothing is stored on any server of the app's developer. This repository contains only the app's code, never student data.
 
 ## Files
 
@@ -28,10 +31,11 @@ All data is stored **only on the phone** (in the browser's `localStorage`). This
 |---|---|
 | `index.html` | Page structure and dialogs |
 | `style.css` | Styling |
-| `app.js` | All app logic: data, rendering, reminders, backup |
+| `app.js` | App logic: data, rendering, reminders, file backup |
+| `sync.js` | Google Drive sync: sign-in, the editing pen, daily versions |
+| `config.js` | The Google OAuth client ID (empty = no sync) |
 | `sw.js` | Service worker: lets the app work offline. It uses a network-first strategy, so updates show up on the next load. |
 | `manifest.json`, `icon.svg` | Let the app be installed to the home screen |
-| `google-sheets-backup.gs` | Google Apps Script used for the optional Sheets backup |
 
 ## Installing on a phone
 
@@ -40,22 +44,34 @@ All data is stored **only on the phone** (in the browser's `localStorage`). This
 
 On iPhone, always use the app from the home-screen icon. The home-screen app and Safari keep **separate** data. Also, home-screen apps are exempt from Safari's rule that deletes data of sites not visited for 7 days.
 
-## Optional: automatic backup to Google Sheets (not tested yet)
+## How Google Drive sync works
 
-Set this up once, from a computer.
+- All data is saved as one file (`data.json`) in a hidden app folder in the user's Google Drive. Each device also keeps a local copy, so the app opens instantly and works offline.
+- **Editing pen:** only one device can edit at a time. Other devices show the data in read-only mode, with a button to move editing to them. This avoids two devices overwriting each other's changes.
+- The device holding the pen can keep editing offline. Its changes are sent when the connection returns. If the pen was moved to another device in the meantime, the app asks which version to keep, and the other one is saved as a previous version.
+- **Previous versions:** before the first change of each day, the current data is saved as a version. The app keeps the last 7 days plus one per week for 5 weeks, and they can be restored from the ⋯ menu.
+- Google's access lasts one hour. When it expires, the cloud icon in the header says "לחצי לסנכרון" (tap to sync). One tap renews it, usually without a password.
 
-1. Create a new Google Sheet in the user's account.
-2. In the sheet, open **Extensions → Apps Script**. Delete the existing code, paste the contents of `google-sheets-backup.gs`, and save.
-3. Go to **Project Settings → Script Properties → Add script property**. Name it `SECRET` and set its value to a long random string. Anyone who knows the script URL can call it, so this key is what keeps the data private.
-4. Click **Deploy → New deployment**, choose the type **Web app**, and set:
-   - **Execute as:** Me
-   - **Who has access:** Anyone
+### Testing sync without Google
 
-   "Anyone" lets the phone reach the script without signing in. The secret key protects the data.
-5. Approve the permissions. Google warns that the app is unverified, because it's a private script: click **Advanced → Go to … → Allow**.
-6. Copy the **Web app URL** (it ends in `/exec`).
-7. In the app, tap **⋯**, paste the URL and the secret key, and tap **שמירה וגיבוי עכשיו** (save and back up now).
+Open the app with `?fakeDrive&device=A` and, in another tab, `?fakeDrive&device=B`. Both tabs share a simulated Drive inside the browser, so they behave like two devices.
 
-From then on, every change is sent to the sheet a few seconds after it's made. If the phone is offline, the backup is sent when the connection returns.
+## Setting up Google sign-in (once)
 
-**After changing the script code**, go to **Deploy → Manage deployments → ✏️ → Version: New version**. Otherwise Google keeps running the old version.
+Do this with the developer's own Google account. It registers the app with Google: it holds no user data.
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create a new project.
+2. Go to **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**. This allows the app to use Drive at all.
+3. Set up the **OAuth consent screen** (also called **Google Auth Platform**). This is the window users see when they sign in.
+   - App name (for example *Vaccination Dates*) and a support email.
+   - Audience: **External**.
+   - Data access / scopes: add `https://www.googleapis.com/auth/drive.appdata` only. This limits the app to its own hidden folder.
+   - While the app is in **Testing**, add each user's Gmail address under **Test users**. Only they can sign in.
+4. Go to **Clients** (or **Credentials → Create credentials → OAuth client ID**), choose **Web application**, and add **Authorized JavaScript origins**:
+   - your site, for example `https://<username>.github.io` (no path)
+   - for local testing, for example `http://localhost:5500` (Live Server's port)
+
+   Google only accepts sign-in requests from these addresses, so nobody can copy the app and pretend to be it.
+5. Copy the **Client ID** into `config.js`.
+
+**Testing vs. in production:** in Testing mode only test users can sign in, and Google may ask them to approve again every 7 days. To remove that, switch the consent screen to **In production**. For the `drive.appdata` permission this normally doesn't require Google's security review. Google changes these rules from time to time, so check the console when you get there.

@@ -4,6 +4,7 @@
   font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); padding-bottom: 96px; }
 header {
   position: sticky; top: 0; z-index: 2; background: var(--accent); color: #fff;
@@ -78,3 +79,22 @@ fieldset { border: 1px solid var(--line); border-radius: 10px; display: grid; ga
 .done-btn { background: #eceae4; color: #1f3a5f; }
 .card.done { background: #f1f1f1; }
 .done-tag { font-size: .75rem; font-weight: normal; background: #eceae4; color: #1f3a5f; border-radius: 999px; padding: 2px 8px; vertical-align: middle; }
+
+/* --- סנכרון עם Google Drive --- */
+.header-actions { display: flex; align-items: center; gap: 4px; }
+.sync-chip { background: rgba(255,255,255,.15); color: #fff; font-size: .85rem; padding: 4px 10px; border-radius: 999px; }
+.sync-chip.local, .sync-chip.auth { background: #fdf0dc; color: #9a5a12; }
+.sync-chip.error { background: #fdecea; color: #b71c1c; }
+.readonly-banner {
+  margin: 0 16px 8px; padding: 10px 12px; border-radius: 10px;
+  background: #eceae4; color: var(--accent); display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+}
+.readonly-banner button { background: var(--accent); color: #fff; }
+/* במצב צפייה בלבד מסתירים את כל כפתורי העריכה */
+body.readonly .fab,
+body.readonly [data-act="add-exc"], body.readonly [data-act="edit-exc"], body.readonly [data-act="del-exc"],
+body.readonly [data-act="edit-ev"], body.readonly [data-act="del-ev"], body.readonly [data-act="done"],
+body.readonly .file-btn { display: none; }
+#account p { margin: 0 0 8px; }
+.version { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.version button { padding: 6px 10px; }

@@ -14,13 +14,19 @@
   <header>
     <h1>מועדי חיסונים</h1>
     <div class="header-actions">
-      <button id="btn-backup" class="ghost" title="גיבוי ושחזור">⋯</button>
+      <button id="sync-chip" class="sync-chip" data-sync="chip" hidden></button>
+      <button id="btn-backup" class="ghost" title="חשבון וגיבוי">⋯</button>
     </div>
   </header>
 
   <div class="toolbar">
     <input id="search" type="search" placeholder="חיפוש בית ספר / תלמיד / ת״ז">
     <label class="toggle"><input type="checkbox" id="show-archive">הצג ארכיון</label>
+  </div>
+
+  <div id="readonly-banner" class="readonly-banner" hidden>
+    <span id="readonly-text">צפייה בלבד</span>
+    <button type="button" data-sync="pen">להעביר את העריכה לכאן</button>
   </div>
 
   <main id="list"></main>
@@ -75,16 +81,11 @@
   <!-- דיאלוג גיבוי -->
   <dialog id="dlg-backup">
     <form method="dialog">
-      <h2>גיבוי ושחזור</h2>
+      <h2>חשבון וגיבוי</h2>
       <fieldset>
-        <legend>גיבוי אוטומטי ל-Google Sheets</legend>
-        <label>כתובת הסקריפט<input id="gs-url" type="url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec"></label>
-        <label>מפתח סודי<input id="gs-key" dir="ltr" autocomplete="off"></label>
-        <p id="sync-status" class="sync muted"></p>
-        <div class="row">
-          <button type="button" id="btn-gs-save" class="primary">שמירה וגיבוי עכשיו</button>
-          <button type="button" id="btn-gs-restore">שחזור מהגיליון</button>
-        </div>
+        <legend>סנכרון עם Google Drive</legend>
+        <div id="account"></div>
+        <div id="versions"></div>
       </fieldset>
       <fieldset>
         <legend>גיבוי ידני לקובץ</legend>
@@ -95,6 +96,8 @@
     </form>
   </dialog>
 
+  <script src="config.js"></script>
   <script src="app.js"></script>
+  <script src="sync.js"></script>
 </body>
 </html>

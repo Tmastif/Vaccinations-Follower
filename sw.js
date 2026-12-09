@@ -2,7 +2,7 @@
 // שיטה: "רשת קודם" – תמיד מנסים להביא את הקובץ העדכני; העותק השמור משמש רק כשאין אינטרנט.
 // כך גרסה חדשה מופיעה בטעינה הבאה, בלי צורך להעלות מספר גרסה.
 const CACHE = 'vaccines-v8';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon.svg'];
+const FILES = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'sync.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   self.skipWaiting(); // להפעיל מיד את הגרסה החדשה, בלי לחכות שכל הלשוניות ייסגרו

@@ -1,0 +1,444 @@
+// סנכרון עם Google Drive של המשתמשת – בתיקייה מוסתרת של האפליקציה (appDataFolder).
+//
+// הרעיון:
+// • כל המידע נשמר בקובץ אחד, data.json, ב-Drive שלה. בכל מכשיר יש גם עותק מקומי, כך שהאפליקציה
+//   נפתחת מיד ועובדת גם בלי אינטרנט.
+// • "עט עריכה": רק מכשיר אחד יכול לערוך בכל רגע. מי שמחזיק בעט רשום במאפיינים של הקובץ
+//   (appProperties.holder). מכשיר אחר רואה את המידע במצב צפייה, ויכול להעביר אליו את העט.
+//   כך אין עריכות במקביל, ואין צורך למזג שינויים משני מכשירים.
+// • rev: מונה שעולה בכל שמירה, כדי לדעת אם המידע ב-Drive חדש יותר ממה שיש במכשיר.
+// • גרסאות קודמות: לפני השמירה הראשונה בכל יום נשמר עותק (snapshot-YYYY-MM-DD.json).
+//   נשמרים 7 ימים אחרונים + עותק אחד לשבוע עד 5 שבועות אחורה.
+//
+// מצב בדיקה: ‎?fakeDrive&device=A‎ – Drive מדומה בתוך הדפדפן, כדי לבדוק שני "מכשירים" בשתי לשוניות.
+
+const Sync = (() => {
+  const params = new URLSearchParams(location.search);
+  const FAKE = params.has('fakeDrive');
+  const DEV = params.get('device') || '';
+  const STATE_KEY = 'vaccine-sync' + (DEV ? '-' + DEV : '');
+  const TOKEN_KEY = 'vaccine-token' + (DEV ? '-' + DEV : '');
+  const DATA_FILE = 'data.json';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const enabled = FAKE || !!(typeof GOOGLE_CLIENT_ID !== 'undefined' && GOOGLE_CLIENT_ID);
+
+  // --- מצב מקומי של הסנכרון במכשיר הזה ---
+  // { deviceId, connected, name, email, rev, dirty, havePen, holderName, lastSync }
+  const state = Object.assign({ deviceId: uid(), connected: false, rev: 0, dirty: false, havePen: false },
+    JSON.parse(localStorage.getItem(STATE_KEY) || '{}'));
+  const persist = () => localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  persist();
+
+  let status = 'local';   // local | synced | syncing | pending | auth | error
+  let busy = false, again = false, timer = null;
+
+  function deviceName() {
+    if (FAKE) return 'מכשיר ' + DEV;
+    const ua = navigator.userAgent;
+    if (/iPhone/.test(ua)) return 'אייפון';
+    if (/iPad/.test(ua)) return 'אייפד';
+    if (/Android/.test(ua)) return 'אנדרואיד';
+    if (/Mac/.test(ua)) return 'מחשב Mac';
+    if (/Windows/.test(ua)) return 'מחשב Windows';
+    return 'מכשיר אחר';
+  }
+
+  // =====================================================================
+  // שכבת Drive: אמיתית (Google Drive REST) או מדומה (לבדיקות)
+  // =====================================================================
+  let token = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null'); // { access_token, exp }
+  let tokenClient = null;
+
+  class AuthError extends Error {}
+
+  async function gfetch(url, opts = {}) {
+    if (!navigator.onLine) throw new Error('offline');
+    const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token.access_token } });
+    if (res.status === 401 || res.status === 403) {
+      token = null; localStorage.removeItem(TOKEN_KEY);
+      throw new AuthError('auth');
+    }
+    if (!res.ok) throw new Error('Drive ' + res.status);
+    return res.status === 204 ? null : res;
+  }
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+
+  function multipart(meta, content) {
+    const b = 'b' + Math.random().toString(36).slice(2);
+    return {
+      headers: { 'Content-Type': 'multipart/related; boundary=' + b },
+      body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+            `--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(content)}\r\n--${b}--`,
+    };
+  }
+
+  const realDrive = {
+    async find(name) {
+      const q = encodeURIComponent(`name='${name}'`);
+      const r = await gfetch(`${API}?spaces=appDataFolder&q=${q}&fields=files(id,appProperties)`);
+      return (await r.json()).files[0] || null;
+    },
+    async list(prefix) {
+      const q = encodeURIComponent(`name contains '${prefix}'`);
+      const r = await gfetch(`${API}?spaces=appDataFolder&q=${q}&fields=files(id,name)&pageSize=100`);
+      return (await r.json()).files;
+    },
+    async read(id) { return (await gfetch(`${API}/${id}?alt=media`)).json(); },
+    async create(name, content, props = {}) {
+      const m = multipart({ name, parents: ['appDataFolder'], appProperties: props }, content);
+      return (await gfetch(`${UPLOAD}?uploadType=multipart&fields=id,appProperties`, { method: 'POST', ...m })).json();
+    },
+    async update(id, content, props) {
+      const m = multipart(props ? { appProperties: props } : {}, content);
+      return (await gfetch(`${UPLOAD}/${id}?uploadType=multipart&fields=id,appProperties`, { method: 'PATCH', ...m })).json();
+    },
+    async setProps(id, props) {
+      await gfetch(`${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appProperties: props }) });
+    },
+    async remove(id) { await gfetch(`${API}/${id}`, { method: 'DELETE' }); },
+    async user() {
+      const r = await gfetch('https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress)');
+      return (await r.json()).user;
+    },
+  };
+
+  // Drive מדומה: נשמר ב-localStorage המשותף לכל הלשוניות, כך ששתי לשוניות מתנהגות כשני מכשירים.
+  const fakeDrive = (() => {
+    const K = 'fake-drive';
+    const db = () => JSON.parse(localStorage.getItem(K) || '{}');
+    const put = (d) => localStorage.setItem(K, JSON.stringify(d));
+    const check = () => { if (!navigator.onLine || localStorage.getItem('fake-offline-' + DEV)) throw new Error('offline'); };
+    return {
+      async find(name) { check(); const f = Object.entries(db()).find(([, v]) => v.name === name); return f ? { id: f[0], appProperties: f[1].props } : null; },
+      async list(prefix) { check(); return Object.entries(db()).filter(([, v]) => v.name.includes(prefix)).map(([id, v]) => ({ id, name: v.name })); },
+      async read(id) { check(); return structuredClone(db()[id].content); },
+      async create(name, content, props = {}) { check(); const d = db(); const id = uid(); d[id] = { name, content, props }; put(d); return { id, appProperties: props }; },
+      async update(id, content, props) { check(); const d = db(); d[id].content = content; if (props) d[id].props = { ...d[id].props, ...props }; put(d); return { id, appProperties: d[id].props }; },
+      async setProps(id, props) { check(); const d = db(); d[id].props = { ...d[id].props, ...props }; put(d); },
+      async remove(id) { check(); const d = db(); delete d[id]; put(d); },
+      async user() { return { displayName: 'בודקת', emailAddress: 'test@example.com' }; },
+    };
+  })();
+
+  const drive = FAKE ? fakeDrive : realDrive;
+
+  // --- הרשאה מ-Google (Google Identity Services) ---
+  // גוגל נותנת "כרטיס גישה" ל-Drive לשעה. חידוש דורש חלון של גוגל, שדפדפנים מתירים רק אחרי לחיצה,
+  // לכן כשהכרטיס פג מוצג כפתור "לחצי לסנכרון" (בדרך כלל לחיצה אחת, בלי סיסמה).
+  function loadGis() {
+    if (FAKE || !enabled || window.google?.accounts) return Promise.resolve();
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.onload = res; s.onerror = rej;
+      document.head.append(s);
+    });
+  }
+  const hasToken = () => FAKE || (token && token.exp > Date.now() + 60_000);
+
+  async function getToken(interactive) {
+    if (hasToken()) return true;
+    if (!interactive) return false;
+    await loadGis();
+    return new Promise((resolve) => {
+      tokenClient ||= google.accounts.oauth2.initTokenClient({ client_id: GOOGLE_CLIENT_ID, scope: SCOPE, callback: () => {} });
+      tokenClient.callback = (r) => {
+        if (r.error) return resolve(false);
+        token = { access_token: r.access_token, exp: Date.now() + r.expires_in * 1000 };
+        localStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+        resolve(true);
+      };
+      tokenClient.error_callback = () => resolve(false);
+      tokenClient.requestAccessToken({ prompt: state.connected ? '' : 'consent', login_hint: state.email || undefined });
+    });
+  }
+
+  // =====================================================================
+  // לוגיקת הסנכרון
+  // =====================================================================
+  let fileId = null;
+  const remotePayload = () => ({ events, savedAt: new Date().toISOString() });
+
+  async function meta() {
+    const f = await drive.find(DATA_FILE);
+    if (!f) return null;
+    fileId = f.id;
+    const p = f.appProperties || {};
+    return { holder: p.holder || '', holderName: p.holderName || '', rev: Number(p.rev) || 0 };
+  }
+
+  function applyRemote(data, rev) {
+    events = normalize(data.events || []);
+    localStorage.setItem(STORE_KEY, JSON.stringify(events));
+    state.rev = rev; state.dirty = false;
+    render();
+  }
+
+  async function download(rev) { applyRemote(await drive.read(fileId), rev); }
+
+  async function upload(m) {
+    await snapshotIfNeeded();
+    const rev = m.rev + 1;
+    await drive.update(fileId, remotePayload(), { rev: String(rev), holder: state.deviceId, holderName: deviceName() });
+    state.rev = rev; state.dirty = false;
+  }
+
+  // עותק יומי: לפני השמירה הראשונה של היום, שומרים את מה שיש עכשיו ב-Drive.
+  async function snapshotIfNeeded() {
+    const name = `snapshot-${new Date().toISOString().slice(0, 10)}.json`;
+    if (state.lastSnapshot === name) return;
+    if (!(await drive.find(name))) {
+      await drive.create(name, await drive.read(fileId));
+      await pruneSnapshots();
+    }
+    state.lastSnapshot = name;
+  }
+
+  // שומרים: כל מה שמ-7 הימים האחרונים, ואחד לכל שבוע עד 35 יום אחורה. השאר נמחק.
+  async function pruneSnapshots() {
+    const files = (await drive.list('snapshot-')).sort((a, b) => b.name.localeCompare(a.name));
+    const now = today(), weeks = new Set();
+    for (const f of files) {
+      const d = parseDate(f.name.slice(9, 19));
+      const age = daysBetween(d, now);
+      if (age <= 7) continue;
+      const week = Math.floor(age / 7);
+      if (age <= 35 && !weeks.has(week)) { weeks.add(week); continue; }
+      await drive.remove(f.id);
+    }
+  }
+
+  // סבב סנכרון אחד. רץ בפתיחה, אחרי כל שינוי, כל דקה כשהאפליקציה פתוחה, וכשהאינטרנט חוזר.
+  async function cycle({ interactive = false } = {}) {
+    if (!enabled || !state.connected) return setStatus('local');
+    if (busy) { again = true; return; }
+    busy = true;
+    try {
+      if (!navigator.onLine) return setStatus(state.dirty ? 'pending' : 'synced');
+      if (!(await getToken(interactive))) return setStatus('auth');
+      setStatus('syncing');
+      const m = await meta();
+
+      if (!m) {
+        // פעם ראשונה בכלל: מעלים את מה שיש במכשיר הזה, והוא מקבל את העט.
+        const f = await drive.create(DATA_FILE, remotePayload(), { rev: '1', holder: state.deviceId, holderName: deviceName() });
+        fileId = f.id;
+        Object.assign(state, { rev: 1, dirty: false, havePen: true });
+      } else if (m.holder === state.deviceId) {
+        state.havePen = true;
+        if (state.dirty) await upload(m);
+        else if (m.rev !== state.rev) await download(m.rev);
+      } else if (state.havePen && state.dirty) {
+        // העט עבר למכשיר אחר בזמן שהיו כאן שינויים שלא נשלחו (למשל, המכשיר היה בלי אינטרנט).
+        await resolveConflict(m);
+      } else if (!state.rev && events.length && m.rev) {
+        // מכשיר שמתחבר בפעם הראשונה, ויש בו כבר מידע מקומי – לא מוחקים אותו בלי לשאול.
+        await firstConnectWithLocalData(m);
+      } else {
+        state.havePen = false;
+        state.holderName = m.holderName;
+        if (m.rev !== state.rev) await download(m.rev);
+      }
+      state.lastSync = Date.now();
+      setStatus('synced');
+    } catch (e) {
+      setStatus(e instanceof AuthError ? 'auth' : (e.message === 'offline' ? (state.dirty ? 'pending' : 'synced') : 'error'));
+      if (!(e instanceof AuthError) && e.message !== 'offline') console.error(e);
+    } finally {
+      persist(); busy = false; updateUi();
+      if (again) { again = false; cycle(); }
+    }
+  }
+
+  async function resolveConflict(m) {
+    const keepMine = confirm(
+      `העריכה הועברה ל${m.holderName || 'מכשיר אחר'} בזמן שבמכשיר הזה היו שינויים שעוד לא נשמרו בגוגל.\n\n` +
+      'אישור – לשמור את השינויים מהמכשיר הזה (המידע מהמכשיר השני יוחלף).\n' +
+      'ביטול – לוותר עליהם ולהציג את המידע העדכני מגוגל.\n\n' +
+      'בכל מקרה, השינויים שלא נבחרו יישמרו כגרסה קודמת, שאפשר לשחזר.');
+    if (keepMine) {
+      await drive.create(`snapshot-${new Date().toISOString().slice(0, 10)}-replaced.json`, await drive.read(fileId));
+      await upload(m);
+      state.havePen = true;
+    } else {
+      await drive.create(`snapshot-${new Date().toISOString().slice(0, 10)}-discarded.json`, remotePayload());
+      state.havePen = false; state.holderName = m.holderName;
+      await download(m.rev);
+    }
+  }
+
+  async function firstConnectWithLocalData(m) {
+    const useGoogle = confirm(
+      `נמצא מידע ב-Google Drive, וגם במכשיר הזה יש ${events.length} מועדים.\n\n` +
+      'אישור – להשתמש במידע מגוגל (מומלץ). המידע מהמכשיר הזה יישמר כגרסה קודמת.\n' +
+      'ביטול – להשתמש במידע מהמכשיר הזה ולהחליף את מה שבגוגל.');
+    if (useGoogle) {
+      await drive.create(`snapshot-${new Date().toISOString().slice(0, 10)}-this-device.json`, remotePayload());
+      state.havePen = false; state.holderName = m.holderName;
+      await download(m.rev);
+    } else {
+      await upload(m);
+      state.havePen = true;
+    }
+  }
+
+  // --- פעולות שהממשק קורא להן ---
+  async function connect() {
+    if (!navigator.onLine) return alert('צריך חיבור לאינטרנט כדי להתחבר');
+    if (!(await getToken(true))) return alert('ההתחברות לגוגל לא הושלמה');
+    try {
+      const u = await drive.user();
+      Object.assign(state, { connected: true, name: u.displayName, email: u.emailAddress });
+      persist();
+    } catch { return alert('ההתחברות נכשלה, נסי שוב'); }
+    await cycle();
+  }
+
+  function disconnect() {
+    if (!confirm('להתנתק מגוגל? המידע יישאר במכשיר הזה, אבל לא יסונכרן עד שתתחברי שוב.')) return;
+    if (!FAKE && token && window.google?.accounts) google.accounts.oauth2.revoke(token.access_token, () => {});
+    token = null; localStorage.removeItem(TOKEN_KEY);
+    Object.assign(state, { connected: false, havePen: false, rev: 0, dirty: false });
+    persist(); setStatus('local'); updateUi();
+  }
+
+  async function takePen() {
+    if (!navigator.onLine) return alert('צריך חיבור לאינטרנט כדי להעביר את העריכה למכשיר הזה');
+    if (!(await getToken(true))) return setStatus('auth');
+    try {
+      setStatus('syncing');
+      const m = await meta();
+      if (m && m.holder !== state.deviceId) {
+        if (m.rev !== state.rev) await download(m.rev);
+        await drive.setProps(fileId, { holder: state.deviceId, holderName: deviceName() });
+      }
+      state.havePen = true; persist();
+      setStatus('synced');
+    } catch (e) { setStatus(e instanceof AuthError ? 'auth' : 'error'); }
+    updateUi();
+  }
+
+  // נקרא מ-app.js אחרי כל שינוי מקומי
+  function changed() {
+    if (!enabled || !state.connected) return;
+    state.dirty = true; persist();
+    setStatus(navigator.onLine ? 'syncing' : 'pending');
+    clearTimeout(timer);
+    timer = setTimeout(() => cycle(), 2000);
+  }
+
+  async function listVersions() {
+    if (!(await getToken(true))) throw new AuthError('auth');
+    return (await drive.list('snapshot-')).sort((a, b) => b.name.localeCompare(a.name));
+  }
+  async function restoreVersion(id) {
+    const data = await drive.read(id);
+    events = normalize(data.events || []);
+    save(); // נשמר מקומית ונשלח לגוגל כמו כל שינוי
+  }
+
+  // האם מותר לערוך במכשיר הזה: לא מחובר (עבודה מקומית בלבד) או מחזיק בעט.
+  const canEdit = () => !enabled || !state.connected || state.havePen;
+
+  // =====================================================================
+  // ממשק: חיווי בכותרת, פס "צפייה בלבד", והחלק של החשבון בתפריט
+  // =====================================================================
+  function setStatus(s) { status = s; updateUi(); }
+
+  function updateUi() {
+    const chip = document.getElementById('sync-chip');
+    if (!chip) return;
+    const labels = {
+      local: '⚠︎ לא מגובה', synced: '☁︎ ✓', syncing: '☁︎ ⋯',
+      pending: '☁︎ ממתין לאינטרנט', auth: '☁︎ לחצי לסנכרון', error: '☁︎ שגיאה',
+    };
+    chip.hidden = !enabled;
+    chip.textContent = labels[status];
+    chip.className = 'sync-chip ' + status;
+    chip.title = {
+      local: 'המידע שמור רק במכשיר הזה', synced: 'הכול שמור ב-Google Drive', syncing: 'שומר…',
+      pending: 'השינויים יישלחו כשיחזור האינטרנט', auth: 'צריך לאשר מחדש את הגישה לגוגל', error: 'הסנכרון נכשל, ננסה שוב',
+    }[status];
+
+    const ro = enabled && state.connected && !state.havePen;
+    document.body.classList.toggle('readonly', ro);
+    const banner = document.getElementById('readonly-banner');
+    banner.hidden = !ro;
+    document.getElementById('readonly-text').textContent =
+      `צפייה בלבד – העריכה פתוחה ב${state.holderName ? state.holderName : 'מכשיר אחר'}`;
+
+    // חלק החשבון בתפריט
+    const acc = document.getElementById('account');
+    if (!acc) return;
+    // רשימת הגרסאות נמצאת מחוץ ל-#account, כדי שרענון הסטטוס לא ימחק אותה באמצע שימוש
+    if (!enabled || !state.connected) document.getElementById('versions').innerHTML = '';
+    if (!enabled) {
+      acc.innerHTML = '<p class="muted">הסנכרון עם גוגל לא מוגדר באפליקציה הזו. המידע שמור רק במכשיר.</p>';
+    } else if (!state.connected) {
+      acc.innerHTML = `<p class="muted">התחברי עם חשבון Google כדי שהמידע יישמר ב-Drive שלך: כך הוא לא ילך לאיבוד אם הטלפון יאבד, ותוכלי לראות אותו גם במחשב.</p>
+        <button type="button" class="primary" data-sync="connect">התחברות עם Google</button>`;
+    } else {
+      const last = state.lastSync ? new Date(state.lastSync).toLocaleString('he-IL') : '—';
+      acc.innerHTML = `<p>מחוברת כ-<strong>${esc(state.name || '')}</strong><br><span class="muted" dir="ltr">${esc(state.email || '')}</span></p>
+        <p class="muted">${chip.title}<br>סנכרון אחרון: ${last}<br>
+          ${state.havePen ? '✎ העריכה פתוחה במכשיר הזה' : '👁 צפייה בלבד במכשיר הזה'}</p>
+        <div class="row">
+          <button type="button" data-sync="now">סנכרון עכשיו</button>
+          ${state.havePen ? '' : '<button type="button" data-sync="pen">להעביר את העריכה לכאן</button>'}
+          <button type="button" data-sync="versions">גרסאות קודמות</button>
+          <button type="button" class="ghost danger" data-sync="disconnect">התנתקות</button>
+        </div>`;
+    }
+  }
+
+  async function showVersions() {
+    const box = document.getElementById('versions');
+    box.innerHTML = '<p class="muted">טוען…</p>';
+    try {
+      const files = await listVersions();
+      if (!files.length) { box.innerHTML = '<p class="muted">עדיין אין גרסאות קודמות. הן נשמרות פעם ביום, לפני השינוי הראשון של היום.</p>'; return; }
+      const label = (n) => {
+        const d = parseDate(n.slice(9, 19));
+        const kind = n.includes('-discarded') ? ' (שינויים שוויתרת עליהם)' : n.includes('-replaced') ? ' (לפני החלפה)' : n.includes('-this-device') ? ' (מידע ממכשיר שהתחבר)' : '';
+        return fmt(d) + kind;
+      };
+      box.innerHTML = `<p class="muted">שחזור מחליף את המידע הנוכחי. המצב של היום נשמר קודם כגרסה, כך שאפשר לחזור.</p>` +
+        files.map((f) => `<div class="version"><span>${label(f.name)}</span>
+          <button type="button" data-sync="restore" data-id="${f.id}" ${canEdit() ? '' : 'disabled'}>שחזור</button></div>`).join('');
+    } catch (e) { box.innerHTML = '<p class="sync err">לא הצלחתי לטעון. בדקי חיבור לאינטרנט ונסי שוב.</p>'; }
+  }
+
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-sync]');
+    if (!b) return;
+    switch (b.dataset.sync) {
+      case 'connect': await connect(); break;
+      case 'disconnect': disconnect(); break;
+      case 'now': await cycle({ interactive: true }); break;
+      case 'pen': await takePen(); break;
+      case 'versions': await showVersions(); break;
+      case 'restore':
+        if (confirm('לשחזר את הגרסה הזו? המידע הנוכחי יוחלף.')) {
+          try { await restoreVersion(b.dataset.id); document.getElementById('dlg-backup').close(); }
+          catch { alert('השחזור נכשל, נסי שוב'); }
+        }
+        break;
+      case 'chip':
+        if (status === 'auth' || status === 'error') await cycle({ interactive: true });
+        else document.getElementById('dlg-backup').showModal();
+        break;
+    }
+  });
+
+  // --- מתי מסנכרנים ---
+  window.addEventListener('online', () => cycle());
+  window.addEventListener('offline', () => setStatus(state.dirty ? 'pending' : status === 'local' ? 'local' : 'synced'));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cycle(); });
+  setInterval(() => { if (!document.hidden) cycle(); }, 60_000);
+
+  setStatus(enabled && state.connected ? (hasToken() ? 'syncing' : 'auth') : 'local');
+  if (enabled && state.connected) { loadGis().catch(() => {}); cycle(); }
+
+  return { changed, canEdit, updateUi, get state() { return state; } };
+})();

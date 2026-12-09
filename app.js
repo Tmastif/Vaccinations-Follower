@@ -1,9 +1,10 @@
-// מועדי חיסונים – כל המידע נשמר מקומית ב-localStorage של הדפדפן בטלפון.
+// מועדי חיסונים – המידע נשמר מקומית ב-localStorage, ומסונכרן ל-Google Drive של המשתמשת (sync.js).
 // מבנה הנתונים:
 // events: [{ id, school, date:'YYYY-MM-DD', label, remind:bool, remindDays:number, red:bool, redDays:number, done:bool,
 //            exceptions: [{ id, name, tz, grade, vaccines: [{ name, qty }], notes }] }]
 
-const STORE_KEY = 'vaccine-events-v1';
+// ‎?device=X‎ משמש רק לבדיקות (שני "מכשירים" באותו דפדפן) – ראו sync.js
+const STORE_KEY = 'vaccine-events-v1' + (new URLSearchParams(location.search).get('device') ? '-' + new URLSearchParams(location.search).get('device') : '');
 const $ = (s) => document.querySelector(s);
 
 let events = load();
@@ -28,8 +29,10 @@ const vacText = (x) => x.vaccines.map((v) => `${v.name} ${v.qty}`).join(' ');
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(events));
   render();
-  scheduleSync();
+  if (typeof Sync !== 'undefined') Sync.changed();
 }
+// במצב "צפייה בלבד" (העריכה פתוחה במכשיר אחר) לא מאפשרים שינויים.
+const canEdit = () => typeof Sync === 'undefined' || Sync.canEdit();
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = (s = '') => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -150,6 +153,7 @@ $('#list').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const ev = events.find((x) => x.id === b.dataset.ev);
+  if (!['toggle', 'ics'].includes(b.dataset.act) && !canEdit()) return;
   switch (b.dataset.act) {
     case 'toggle': openIds.has(ev.id) ? openIds.delete(ev.id) : openIds.add(ev.id); render(); break;
     case 'add-exc': openExc(ev.id, null); break;
@@ -173,7 +177,7 @@ $('#list').addEventListener('click', (e) => {
 });
 
 // --- דיאלוג מועד ---
-$('#btn-add-event').onclick = () => openEvent(null);
+$('#btn-add-event').onclick = () => canEdit() && openEvent(null);
 function openEvent(id) {
   editingEventId = id;
   const f = $('#form-event');
@@ -185,7 +189,7 @@ function openEvent(id) {
   $('#dlg-event').showModal();
 }
 $('#dlg-event').addEventListener('close', () => {
-  if ($('#dlg-event').returnValue !== 'save') return;
+  if ($('#dlg-event').returnValue !== 'save' || !canEdit()) return;
   const f = $('#form-event');
   const data = {
     school: f.school.value.trim(), date: f.date.value, label: f.label.value.trim(),
@@ -210,7 +214,7 @@ function openExc(eventId, excId) {
   $('#dlg-exc').showModal();
 }
 $('#dlg-exc').addEventListener('close', () => {
-  if ($('#dlg-exc').returnValue !== 'save') return;
+  if ($('#dlg-exc').returnValue !== 'save' || !canEdit()) return;
   const f = $('#form-exc');
   const vaccines = [...document.querySelectorAll('#vac-rows .vac-row')]
     .map((r) => ({ name: r.querySelector('.vn').value.trim(), qty: Number(r.querySelector('.vq').value) || 1 }))
@@ -257,7 +261,7 @@ function downloadIcs(ev) {
 }
 
 // --- גיבוי ---
-$('#btn-backup').onclick = () => $('#dlg-backup').showModal();
+$('#btn-backup').onclick = () => { if (typeof Sync !== 'undefined') Sync.updateUi(); $('#dlg-backup').showModal(); };
 $('#btn-export').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' }));
@@ -267,6 +271,7 @@ $('#btn-export').onclick = () => {
 $('#file-import').onchange = async (e) => {
   const file = e.target.files[0];
   if (!file) return;
+  if (!canEdit()) { alert('העריכה פתוחה במכשיר אחר. קודם צריך להעביר את העריכה לכאן.'); e.target.value = ''; return; }
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data)) throw new Error();
@@ -274,71 +279,6 @@ $('#file-import').onchange = async (e) => {
   } catch { alert('הקובץ לא תקין'); }
   e.target.value = '';
 };
-
-// --- גיבוי אוטומטי ל-Google Sheets ---
-// אחרי כל שינוי מחכים 3 שניות (כדי לאחד כמה שינויים רצופים) ושולחים את כל המידע לסקריפט בגיליון.
-// אם אין אינטרנט – מסמנים "ממתין" ושולחים כשהחיבור חוזר או כשהאפליקציה נפתחת שוב.
-const GS_KEY = 'vaccine-gsheets';
-const gs = () => JSON.parse(localStorage.getItem(GS_KEY) || '{}');   // { url, key, dirty, lastOk, lastErr }
-const setGs = (patch) => { localStorage.setItem(GS_KEY, JSON.stringify({ ...gs(), ...patch })); showSyncStatus(); };
-let syncTimer = null;
-
-function scheduleSync() {
-  if (!gs().url) return;
-  setGs({ dirty: true });
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(syncNow, 3000);
-}
-
-async function syncNow() {
-  const { url, key } = gs();
-  if (!url) return;
-  if (!navigator.onLine) return setGs({ dirty: true });
-  try {
-    // text/plain כדי שהדפדפן לא ישלח בקשת CORS מקדימה, שגוגל לא עונה עליה
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key, events }) });
-    const out = await res.json();
-    if (!out.ok) throw new Error(out.error === 'bad key' ? 'המפתח הסודי לא נכון' : out.error);
-    setGs({ dirty: false, lastOk: Date.now(), lastErr: '' });
-  } catch (err) {
-    setGs({ dirty: true, lastErr: err.message || 'שגיאת רשת' });
-  }
-}
-
-function showSyncStatus() {
-  const s = gs(), el = $('#sync-status');
-  if (!el) return;
-  el.className = 'sync muted';
-  if (!s.url) el.textContent = 'לא מוגדר';
-  else if (s.lastErr) { el.textContent = '⚠️ הגיבוי נכשל: ' + s.lastErr; el.className = 'sync err'; }
-  else if (s.dirty) el.textContent = '⏳ יש שינויים שממתינים לגיבוי';
-  else if (s.lastOk) el.textContent = '✓ גובה לאחרונה: ' + new Date(s.lastOk).toLocaleString('he-IL');
-}
-
-$('#btn-backup').addEventListener('click', () => {
-  $('#gs-url').value = gs().url || ''; $('#gs-key').value = gs().key || ''; showSyncStatus();
-});
-$('#btn-gs-save').onclick = () => {
-  setGs({ url: $('#gs-url').value.trim(), key: $('#gs-key').value.trim(), lastErr: '' });
-  $('#sync-status').textContent = 'מגבה…';
-  syncNow();
-};
-$('#btn-gs-restore').onclick = async () => {
-  const { url, key } = { url: $('#gs-url').value.trim(), key: $('#gs-key').value.trim() };
-  if (!url) return alert('צריך קודם להזין כתובת סקריפט');
-  try {
-    const out = await (await fetch(`${url}?key=${encodeURIComponent(key)}`)).json();
-    if (!out.ok) throw new Error(out.error);
-    if (confirm(`נמצאו בגיליון ${out.events.length} מועדים. להחליף בהם את המידע שבטלפון?`)) {
-      events = normalize(out.events);
-      localStorage.setItem(STORE_KEY, JSON.stringify(events));
-      render();
-      $('#dlg-backup').close();
-    }
-  } catch (err) { alert('השחזור נכשל: ' + (err.message || 'שגיאת רשת')); }
-};
-window.addEventListener('online', () => gs().dirty && syncNow());
-if (gs().dirty) syncNow();
 
 $('#search').oninput = render;
 $('#show-archive').onchange = render;
